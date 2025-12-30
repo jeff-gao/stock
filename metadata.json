@@ -1,0 +1,4 @@
+{
+  "name": "ScalpMaster AI",
+  "description": "An AI-powered intraday trading dashboard connecting to IBKR for execution and Gemini for scalping strategy analysis."
+}
