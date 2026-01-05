@@ -26,6 +26,7 @@ interface SimpleTraderProps {
   unrealizedPnL?: number | null;
   tslaPrice?: number | null;
   tslaRefPrice?: number | null;
+  indicatorValues?: Record<string, any>;
 }
 
 interface OrderRowProps {
@@ -192,14 +193,15 @@ export function SimpleTrader({
   realizedPnL,
   unrealizedPnL,
   tslaPrice,
-  tslaRefPrice
+  tslaRefPrice,
+  indicatorValues
 }: SimpleTraderProps) {
   const [quantity, setQuantity] = useState(100);
   const [limitPrice, setLimitPrice] = useState<string>('');
   const [inputSymbol, setInputSymbol] = useState(currentSymbol);
   const [notification, setNotification] = useState<{message: string, type: 'success' | 'info' | 'error'} | null>(null);
   const [editingOrderId, setEditingOrderId] = useState<number | null>(null);
-  const [timeRange, setTimeRange] = useState<'2D' | '1W' | '1M'>('1W');
+  const [timeRange, setTimeRange] = useState<'1D' | '2D' | '1W' | '1M'>('1D');
   const prevPriceRef = useRef<number | null>(null);
 
   // Group trades by permId or orderId
@@ -210,7 +212,9 @@ export function SimpleTrader({
       // Filter by time range
       const now = new Date();
       const cutoff = new Date();
-      if (timeRange === '2D') {
+      if (timeRange === '1D') {
+          cutoff.setHours(0, 0, 0, 0);
+      } else if (timeRange === '2D') {
           cutoff.setDate(now.getDate() - 2);
       } else if (timeRange === '1W') {
           cutoff.setDate(now.getDate() - 7);
@@ -270,6 +274,13 @@ export function SimpleTrader({
           return timeB.localeCompare(timeA);
       });
   }, [tradeHistory, timeRange]);
+
+  const tableTotalPnL = useMemo(() => {
+      return groupedTrades.reduce((sum, group: any) => {
+           const groupPnL = group.executions.reduce((s: number, t: any) => s + (t.pnl || 0), 0);
+           return sum + groupPnL;
+      }, 0);
+  }, [groupedTrades]);
 
   // Request trade history on mount
   useEffect(() => {
@@ -580,6 +591,25 @@ export function SimpleTrader({
                                                 </span>
                                             )}
                                         </div>
+
+                    {/* CCI Indicator Display */}
+                    {indicatorValues?.CCI && (
+                        <div className="relative z-10 mt-4 flex items-center gap-4 bg-[#252525] px-4 py-2 rounded-lg border border-[#333]">
+                            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">CCI(10)</span>
+                            <div className="flex items-baseline gap-2">
+                                <span className={`text-xl font-mono font-bold ${
+                                    (indicatorValues.CCI.value || 0) > 100 ? 'text-red-400' : 
+                                    (indicatorValues.CCI.value || 0) < -100 ? 'text-green-400' : 'text-blue-400'
+                                }`}>
+                                    {typeof indicatorValues.CCI.value === 'number' ? indicatorValues.CCI.value.toFixed(2) : '--'}
+                                </span>
+                                <span className="text-xs text-gray-600">
+                                    (Prev: {typeof indicatorValues.CCI.prevValue === 'number' ? indicatorValues.CCI.prevValue.toFixed(2) : '--'})
+                                </span>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Background decoration */}
                     <div className="absolute inset-0 bg-gradient-to-b from-transparent to-[#151515] pointer-events-none"></div>
                     <div className="absolute top-0 right-0 p-4 opacity-10">
@@ -947,7 +977,7 @@ export function SimpleTrader({
                     </button>
                 </div>
                 <div className="flex bg-[#1e1e1e] rounded-lg p-1 border border-[#333]">
-                    {(['2D', '1W', '1M'] as const).map((range) => (
+                    {(['1D', '2D', '1W', '1M'] as const).map((range) => (
                         <button
                             key={range}
                             onClick={() => setTimeRange(range)}
@@ -987,6 +1017,18 @@ export function SimpleTrader({
                             </tr>
                         )}
                     </tbody>
+                    {groupedTrades && groupedTrades.length > 0 && (
+                        <tfoot>
+                            <tr className="bg-[#252525] border-t border-[#333]">
+                                <td colSpan={5} className="p-4 text-right font-bold text-gray-400 text-xs uppercase tracking-wider">
+                                    列表总计 ({timeRange})
+                                </td>
+                                <td className={`p-4 text-right font-mono font-bold ${tableTotalPnL > 0 ? 'text-green-500' : tableTotalPnL < 0 ? 'text-red-500' : 'text-gray-500'}`}>
+                                    {tableTotalPnL ? `$${tableTotalPnL.toFixed(2)}` : '$0.00'}
+                                </td>
+                            </tr>
+                        </tfoot>
+                    )}
                 </table>
             </div>
         </div>

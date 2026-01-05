@@ -40,6 +40,7 @@ export function useIbkWebSocket() {
   const [tslaPrice, setTslaPrice] = useState<number | null>(null);
   const [tslaRefPrice, setTslaRefPrice] = useState<number | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<{progress: number, current: string, total: number, remaining: number} | null>(null);
+  const [indicatorValues, setIndicatorValues] = useState<Record<string, any>>({});
   const ws = useRef<WebSocket | null>(null);
 
   useEffect(() => {
@@ -76,6 +77,9 @@ export function useIbkWebSocket() {
             break;
           case 'tsla_ref_price':
             setTslaRefPrice(message.payload);
+            break;
+          case 'indicator_update':
+            setIndicatorValues(prev => ({ ...prev, [message.payload.name]: message.payload }));
             break;
           case 'download_progress':
             setDownloadProgress(message.payload);
@@ -167,11 +171,11 @@ export function useIbkWebSocket() {
     };
   }, []);
 
-  const requestAIAnalysis = useCallback(() => {
+  const requestAIAnalysis = useCallback((models?: string[]) => {
     if (ws.current?.readyState === WebSocket.OPEN) {
       // 在发送请求时，开始加载状态
       setAnalysisLoading(true);
-      ws.current.send(JSON.stringify({ type: 'request_analysis' }));
+      ws.current.send(JSON.stringify({ type: 'request_analysis', payload: { models } }));
     }
   }, []);
 
@@ -261,6 +265,7 @@ export function useIbkWebSocket() {
     unrealizedPnL,
     tslaPrice,
     tslaRefPrice,
-    downloadProgress
+    downloadProgress,
+    indicatorValues
   };
 }

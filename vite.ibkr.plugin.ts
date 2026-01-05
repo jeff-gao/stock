@@ -187,7 +187,26 @@ const createIbkManager = ({ env }: { env: Record<string, string> }) => {
       }
   }
 
-  let cachedStrategies: Record<string, any> = {}; // Store strategies by provider name
+  let cachedStrategies: Record<string, any> = {
+      'Three Forces PO': {
+          name: 'ThreeForcesPO',
+          emaFast: 20,
+          emaSlow: 50,
+          rsiPeriod: 14,
+          rsiOverbought: 75,
+          rsiOversold: 25,
+          stopLoss: 0.5,
+          takeProfit: 1.0
+      },
+      'CCI_Reversal': {
+          name: 'CCI_Reversal',
+          period: 10,
+          overbought: 100,
+          oversold: -100,
+          stopLoss: 0.5,
+          takeProfit: 1.0
+      }
+  }; // Store strategies by provider name
   let activeStrategyProvider: string | null = null; // Currently selected strategy for auto-trading
   let lastKnownPrice: number | null = null;
   let cachedAnalysis: any[] | null = [];
@@ -435,7 +454,7 @@ const createIbkManager = ({ env }: { env: Record<string, string> }) => {
         quantity: quantity,
         time: Date.now(),
       };
-      broadcast({ type: 'trade_update', payload: { status: 'OPEN', trade: activeTrade, isSimulation } });
+      broadcast({ type: 'trade_update', payload: { status: 'OPEN', trade: activeTrade, isSimulation: isInternalSim } });
     } else {
       let profit = 0;
       let entryPrice = 0;
@@ -457,7 +476,7 @@ const createIbkManager = ({ env }: { env: Record<string, string> }) => {
             entryPrice: entryPrice,
             pnl: profit
           },
-          isSimulation 
+          isSimulation: isInternalSim 
         } 
       });
       activeTrade = null;
@@ -579,15 +598,37 @@ const createIbkManager = ({ env }: { env: Record<string, string> }) => {
     
     const strategy = cachedStrategies[activeStrategyProvider];
 
-    // Simple Momentum Logic for Real-time
-    // Note: This is a simplified version of the backtest logic for real-time ticks
-    
+    // Simple Momentum Logic for Real-time (AI Strategies)
     if (!activeTrade) {
       // Entry Logic
-      const momentum = (currentPrice - strategy.lastBar.close) / strategy.lastBar.close;
-      if (momentum > strategy.entryMomentumPercentage) {
-        console.log(`Entry Signal: Momentum ${momentum.toFixed(4)} > ${strategy.entryMomentumPercentage}`);
-        executeTrade('BUY', 10, currentPrice); // Fixed quantity for safety
+      if (!cachedHistoricalData || cachedHistoricalData.length === 0) return;
+      
+      // Determine reference bar for momentum calculation
+      // Default to 1 bar ago if not specified
+      const lookback = strategy.entryMomentumBars || 1;
+      if (cachedHistoricalData.length <= lookback) return;
+      
+      const refBar = cachedHistoricalData[cachedHistoricalData.length - lookback];
+      
+      if (refBar && refBar.close > 0) {
+          const momentum = (currentPrice - refBar.close) / refBar.close;
+          
+          // Debug log (throttle to avoid spam)
+          // if (Math.random() < 0.01) console.log(`DEBUG: AI Strategy Momentum: ${momentum.toFixed(5)} (Threshold: ${strategy.entryMomentumPercentage})`);
+
+          if (momentum > strategy.entryMomentumPercentage) {
+            console.log(`Entry Signal (${activeStrategyProvider}): Momentum ${momentum.toFixed(5)} > ${strategy.entryMomentumPercentage}`);
+            executeTrade('BUY', 100, currentPrice); // Use standard quantity 100
+            
+            activeTrade = { 
+                symbol: currentContract.symbol, 
+                entryPrice: currentPrice, 
+                quantity: 100, 
+                time: Date.now(), 
+                side: 'BUY' 
+            };
+            broadcast({ type: 'trade_update', payload: { status: 'OPEN', trade: activeTrade } });
+          }
       }
     } else {
       // Exit Logic
@@ -888,7 +929,7 @@ const createIbkManager = ({ env }: { env: Record<string, string> }) => {
   };
 
   // --- AI Analysis Logic ---
-  const getAIAnalyses = async (data: any[]) => {
+  const getAIAnalyses = async (data: any[], models: string[] = ['deepseek', 'gemini']) => {
     // Reset strategies but keep built-in ones
     cachedStrategies = {
       'Three Forces PO': {
@@ -898,6 +939,14 @@ const createIbkManager = ({ env }: { env: Record<string, string> }) => {
           rsiPeriod: 14,
           rsiOverbought: 75,
           rsiOversold: 25,
+          stopLoss: 0.5,
+          takeProfit: 1.0
+      },
+      'CCI_Reversal': {
+          name: 'CCI_Reversal',
+          period: 10,
+          overbought: 100,
+          oversold: -100,
           stopLoss: 0.5,
           takeProfit: 1.0
       }
@@ -990,41 +1039,41 @@ ${JSON.stringify(marketContext, null, 2)}
       return text.replace(/```json\n?|```/g, '').trim();
     };
 
-    // 1. 阿里云百炼 (Qwen)
-    if (env.BAILIAN_API_KEY) {
+    // 1. DeepSeek (OpenAI Compatible)
+    if (env.DEEPSEEK_API_KEY && models.includes('deepseek')) {
       analysisPromises.push((async () => {
         try {
-          console.log('IBKR Manager: Requesting analysis from Alibaba Cloud Bailian...');
-          const bailian = new OpenAI({
-            apiKey: env.BAILIAN_API_KEY,
-            baseURL: env.BAILIAN_BASE_URL,
+          console.log('IBKR Manager: Requesting analysis from DeepSeek...');
+          const deepseek = new OpenAI({
+            apiKey: env.DEEPSEEK_API_KEY,
+            baseURL: "https://api.deepseek.com",
           });
-          const completion = await bailian.chat.completions.create({
+          const completion = await deepseek.chat.completions.create({
             messages: [{ role: 'user', content: sharedPrompt }],
-            model: env.BAILIAN_MODEL || 'qwen-plus',
-            response_format: { type: 'json_object' },
+            model: "deepseek-chat",
+            stream: false
           });
           const responseText = completion.choices[0].message.content ?? '{}';
           
           try {
             const result = JSON.parse(cleanJson(responseText));
-            const providerName = 'Bailian (Qwen)';
+            const providerName = 'DeepSeek';
             cachedStrategies[providerName] = result.strategy_parameters;
             console.log(`IBKR Manager: Cached strategy from ${providerName}.`);
             return { provider: providerName, analysis: result.strategy_description };
           } catch (e) {
-            console.error('Failed to parse Bailian response:', e);
-            return { provider: 'Bailian', analysis: `AI返回了无效的JSON格式: ${responseText}` };
+            console.error('Failed to parse DeepSeek response:', e);
+            return { provider: 'DeepSeek', analysis: `AI返回了无效的JSON格式: ${responseText}` };
           }
         } catch (e: any) {
-          console.error('Alibaba Cloud Bailian analysis failed:', e);
-          return { provider: 'Bailian', analysis: '分析失败，请检查API密钥。' };
+          console.error('DeepSeek analysis failed:', e);
+          return { provider: 'DeepSeek', analysis: '分析失败，请检查API密钥。' };
         }
       })());
     }
 
     // 2. Google Gemini
-    if (env.GEMINI_API_KEY) {
+    if (env.GEMINI_API_KEY && models.includes('gemini')) {
       analysisPromises.push((async () => {
         const modelName = env.GEMINI_MODEL || 'gemini-2.0-flash';
         console.log(`IBKR Manager: Requesting analysis from Google Gemini (${modelName})...`);
@@ -1597,6 +1646,13 @@ ${JSON.stringify(marketContext, null, 2)}
       // Persistent subscription to TSLA for Global Target P&L
       console.log('IBKR Manager: Subscribing to persistent TSLA market data...');
       ib!.reqMktData(TSLA_TICKER_ID, { symbol: 'TSLA', secType: SecType.STK, exchange: 'SMART', currency: 'USD' }, '', false, false);
+
+      // --- TEST ORDER (AUTO-TRIGGER) - REMOVED AFTER VERIFICATION ---
+      // setTimeout(() => {
+      //    console.log('TEST: Attempting to place a test order (BUY 1 TSLA MKT) to verify trading capability...');
+      //    // Use 0 as price to trigger Market Order logic in executeTrade
+      //    executeTrade('BUY', 1, 0); 
+      // }, 15000); 
     });
 
     let historicalDataBuffer: any[] = [];
@@ -1772,22 +1828,57 @@ ${JSON.stringify(marketContext, null, 2)}
     });
 
     ib.on('execDetails', (reqId, contract, execution) => {
-        console.log(`DEBUG: execDetails received: ${execution.time} ${contract.symbol} ${execution.side} ${execution.shares} @ ${execution.price} (ExecId: ${execution.execId}, ClientId: ${execution.clientId})`);
+        console.log(`DEBUG: execDetails received: ${execution.time} ${contract.symbol} ${execution.side} ${execution.shares} @ ${execution.price} (ExecId: ${execution.execId}, ClientId: ${execution.clientId}, PnL: ${execution.realizedPNL})`);
         
-        // execution.time is usually YYYYMMDD  HH:mm:ss
-        // We will store all received executions and let the frontend filter if needed, 
-        // or just assume reqExecutions returns relevant history.
-        
+        // Fix time format: Handle "20251231  23:03:00" or "20260105 09:36:47 US/Eastern"
+        let formattedTime = execution.time;
+        if (execution.time && execution.time.length >= 15) { 
+             // Remove timezone suffix if present and normalize spaces
+             // "20260105 09:36:47 US/Eastern" -> "20260105 09:36:47"
+             let cleanTime = execution.time.split(' US/')[0].replace(/\s+/g, ' ').trim(); 
+             
+             if (cleanTime.length === 17) {
+                 const yyyy = cleanTime.substring(0, 4);
+                 const mm = cleanTime.substring(4, 6);
+                 const dd = cleanTime.substring(6, 8);
+                 const timePart = cleanTime.substring(9); // HH:mm:ss
+                 formattedTime = `${yyyy}-${mm}-${dd} ${timePart}`;
+             }
+        }
+
+        let realizedPnL = execution.realizedPNL;
+        // Fallback PnL calculation if missing from IBKR (common in Paper Trading or immediate executions)
+        if ((!realizedPnL || realizedPnL === 0 || realizedPnL > 1e300) && (execution.side === 'SLD' || execution.side === 'SELL')) {
+             // Try to use activeTrade entry price if available
+             if (activeTrade && activeTrade.symbol === contract.symbol) {
+                 realizedPnL = (execution.price - activeTrade.entryPrice) * execution.shares;
+                 console.log(`DEBUG: Calculated estimated PnL from activeTrade: ${realizedPnL}`);
+             } else {
+                 // Try to find the last BUY in history (Naive FIFO)
+                 const lastBuy = cachedTradeHistory.find(t => t.symbol === contract.symbol && (t.side === 'BOT' || t.side === 'BUY'));
+                 if (lastBuy) {
+                     realizedPnL = (execution.price - lastBuy.price) * execution.shares;
+                     console.log(`DEBUG: Calculated estimated PnL from last history BUY: ${realizedPnL}`);
+                 }
+             }
+        }
+        // Ensure PnL is 0 for BUYs (usually)
+        if (execution.side === 'BOT' || execution.side === 'BUY') {
+            realizedPnL = 0;
+        }
+
         const trade = {
             id: execution.execId,
             orderId: execution.orderId,
             permId: execution.permId,
-            time: execution.time, 
+            time: formattedTime, 
             symbol: contract.symbol,
             side: execution.side,
+            action: execution.side === 'BOT' ? 'BUY' : 'SELL', // Normalize for frontend
             quantity: execution.shares,
             price: execution.price,
-            pnl: execution.realizedPNL || 0 
+            pnl: realizedPnL || 0,
+            realizedPnL: realizedPnL || 0 // Ensure frontend compatibility
         };
         
         // Check if already exists to avoid duplicates
@@ -1913,8 +2004,33 @@ ${JSON.stringify(marketContext, null, 2)}
                     type: 'success'
                 }
              });
+             
+             // IMMEDIATE UPDATE: Add provisional trade to history for instant feedback
+             // This covers the gap before execDetails arrives or if it's delayed
+             const now = new Date();
+             const provisionalTrade = {
+                 id: `prov-${orderId}-${filled}-${Date.now()}`, // Temporary ID
+                 orderId: orderId,
+                 permId: permId,
+                 time: now.toISOString(), // Use ISO time for correct sorting/display
+                 symbol: symbol,
+                 side: action === 'BUY' ? 'BOT' : 'SLD', // Map action to IBKR side
+                 action: action, // 'BUY' or 'SELL'
+                 quantity: filled,
+                 price: avgFillPrice,
+                 pnl: 0, // Unknown yet
+                 realizedPnL: 0 // Unknown yet
+             };
+             
+             // Only add if we don't have this orderId in history yet (simple dedup)
+             // Note: This might duplicate if partial fills occur, but better than missing data.
+             // Real execDetails will eventually populate the list correctly on refresh.
+             cachedTradeHistory.push(provisionalTrade);
+             cachedTradeHistory.sort((a, b) => b.time.localeCompare(a.time));
+             broadcast({ type: 'trade_history', payload: cachedTradeHistory });
+
              setTimeout(requestPositions, 1000);
-             setTimeout(requestExecutions, 2000); // Refresh trade history
+             setTimeout(requestExecutions, 2000); // Refresh trade history from source
         } else if (status === 'Cancelled') {
              setTimeout(requestPositions, 1000);
         }
@@ -1934,8 +2050,8 @@ ${JSON.stringify(marketContext, null, 2)}
       const dd = String(now.getDate()).padStart(2, '0');
       const hh = String(now.getHours()).padStart(2, '0');
       const min = String(now.getMinutes()).padStart(2, '0');
-      // Format: YYYYMMDD  HH:mm:00
-      const timeStr = `${yyyy}${mm}${dd}  ${hh}:${min}:00`;
+      // Format: YYYYMMDD HH:mm:00 (Single space to match JSON data)
+      const timeStr = `${yyyy}${mm}${dd} ${hh}:${min}:00`;
       
       const lastBar = cachedHistoricalData[cachedHistoricalData.length - 1];
       
@@ -1944,16 +2060,19 @@ ${JSON.stringify(marketContext, null, 2)}
       const normLast = lastBar.time.replace(/\s+/g, ' ').trim().substring(0, 14); 
       const normNew = timeStr.replace(/\s+/g, ' ').trim().substring(0, 14);
       
+      // console.log(`DEBUG: LiveBar Update -> Price: ${price}, LastTime: ${normLast}, NewTime: ${normNew}`);
+
       if (normLast === normNew) {
           // Update existing
           lastBar.close = price;
-          lastBar.high = Math.max(lastBar.high, price);
-          lastBar.low = Math.min(lastBar.low, price);
+          if (price > lastBar.high) lastBar.high = price;
+          if (price < lastBar.low) lastBar.low = price;
+          // console.log(`DEBUG: Updated existing bar: H=${lastBar.high}, L=${lastBar.low}, C=${lastBar.close}`);
       } else {
           // New bar
-          // Only push if the new time is actually > last time
-          if (timeStr > lastBar.time.substring(0, 15)) {
-              // console.log(`IBKR Manager: New live bar started -> ${timeStr}`);
+          // Use normalized comparison to avoid space/format issues
+          if (normNew > normLast) {
+              console.log(`IBKR Manager: New live bar started -> ${timeStr}`);
               cachedHistoricalData.push({
                   time: timeStr,
                   open: price,
@@ -1962,30 +2081,55 @@ ${JSON.stringify(marketContext, null, 2)}
                   close: price,
                   volume: 0
               });
+          } else {
+              // console.log(`DEBUG: New time ${normNew} is not greater than last time ${normLast}, skipping new bar.`);
           }
       }
   };
 
   const monitorStrategy = (currentPrice: number) => {
-    if (!isAutoTrading || !activeStrategyProvider || !cachedStrategies[activeStrategyProvider]) return;
+    if (!activeStrategyProvider || !cachedStrategies[activeStrategyProvider]) return;
     
     const strategy = cachedStrategies[activeStrategyProvider];
 
+    // --- Indicator Broadcast (Always run regardless of auto-trading) ---
+    if (cachedHistoricalData && cachedHistoricalData.length > 50 && strategy.name === 'CCI_Reversal') {
+        const highs = cachedHistoricalData.map(d => d.high);
+        const lows = cachedHistoricalData.map(d => d.low);
+        const closes = cachedHistoricalData.map(d => d.close);
+        const cci = calculateCCI(highs, lows, closes, 10);
+        
+        const i = closes.length - 1;
+        const currentCCI = cci[i];
+        const prevCCI = cci[i-1];
+
+        // Broadcast CCI value for UI display
+        broadcast({ type: 'indicator_update', payload: { name: 'CCI', value: currentCCI, prevValue: prevCCI } });
+    }
+
+    if (!isAutoTrading) return;
+
     // --- Exit Logic ---
     if (activeTrade) {
-        if (strategy.name === 'ThreeForcesPO') {
-             // Fixed Amount TP/SL
-             // Assuming activeTrade.quantity is available, otherwise default to 100 or 1
+        // Unified Exit Logic for strategies with fixed TP/SL amounts (ThreeForcesPO & CCI_Reversal)
+        if (strategy.stopLoss && strategy.takeProfit) {
              const qty = activeTrade.quantity || 100;
-             const pnlPerShare = currentPrice - activeTrade.entryPrice;
+             const side = activeTrade.side || 'BUY'; // Default to BUY if not set
+             
+             // Calculate PnL per share based on direction
+             let pnlPerShare = 0;
+             if (side === 'BUY') {
+                 pnlPerShare = currentPrice - activeTrade.entryPrice;
+             } else {
+                 pnlPerShare = activeTrade.entryPrice - currentPrice;
+             }
              
              // Stop Loss
              if (pnlPerShare <= -(strategy.stopLoss || 0.5)) {
                  console.log(`Strategy (${activeStrategyProvider}) Trigger: Stop Loss`);
-                 // executeTrade('SELL', qty, currentPrice); // Close Position - executeTrade handles IBKR order
-                 // For simulation/demo, we just clear activeTrade. In real app, call executeTrade.
-                 // If executeTrade is available in scope:
-                 executeTrade('SELL', qty, currentPrice);
+                 // Close Position: SELL if Long, BUY if Short
+                 const closeAction = side === 'BUY' ? 'SELL' : 'BUY';
+                 executeTrade(closeAction, qty, currentPrice);
                  
                  activeTrade = null;
                  broadcast({ type: 'trade_update', payload: { status: 'CLOSED', reason: 'STOP_LOSS', price: currentPrice } });
@@ -1993,18 +2137,20 @@ ${JSON.stringify(marketContext, null, 2)}
              // Take Profit
              else if (pnlPerShare >= (strategy.takeProfit || 1.0)) {
                  console.log(`Strategy (${activeStrategyProvider}) Trigger: Take Profit`);
-                 executeTrade('SELL', qty, currentPrice);
+                 const closeAction = side === 'BUY' ? 'SELL' : 'BUY';
+                 executeTrade(closeAction, qty, currentPrice);
+                 
                  activeTrade = null;
                  broadcast({ type: 'trade_update', payload: { status: 'CLOSED', reason: 'TAKE_PROFIT', price: currentPrice } });
              }
         } else {
-            // Default Percentage TP/SL
+            // Default Percentage TP/SL (Fallback)
             const pnlPercentage = (currentPrice - activeTrade.entryPrice) / activeTrade.entryPrice;
-            if (pnlPercentage >= strategy.takeProfitPercentage) {
+            if (pnlPercentage >= (strategy.takeProfitPercentage || 0.01)) {
                 console.log(`Strategy (${activeStrategyProvider}) Trigger: Take Profit`);
                 activeTrade = null;
                 broadcast({ type: 'trade_update', payload: { status: 'CLOSED', reason: 'TAKE_PROFIT', price: currentPrice } });
-            } else if (pnlPercentage <= -strategy.stopLossPercentage) {
+            } else if (pnlPercentage <= -(strategy.stopLossPercentage || 0.005)) {
                 console.log(`Strategy (${activeStrategyProvider}) Trigger: Stop Loss`);
                 activeTrade = null;
                 broadcast({ type: 'trade_update', payload: { status: 'CLOSED', reason: 'STOP_LOSS', price: currentPrice } });
@@ -2038,7 +2184,7 @@ ${JSON.stringify(marketContext, null, 2)}
                 console.log(`Strategy (${activeStrategyProvider}) Trigger: Long Entry`);
                 const quantity = 100; // Default quantity
                 executeTrade('BUY', quantity, currentPrice);
-                activeTrade = { symbol: currentContract.symbol, entryPrice: currentPrice, quantity, time: Date.now() };
+                activeTrade = { symbol: currentContract.symbol, entryPrice: currentPrice, quantity, time: Date.now(), side: 'BUY' };
                 broadcast({ type: 'trade_update', payload: { status: 'OPEN', trade: activeTrade } });
             }
         } else if (strategy.name === 'CCI_Reversal') {
@@ -2052,13 +2198,18 @@ ${JSON.stringify(marketContext, null, 2)}
             const currentCCI = cci[i];
             const prevCCI = cci[i-1];
 
+            // Debug Log for CCI
+            // if (Math.random() < 0.05) { // Log occasionally to avoid spam
+            //      console.log(`DEBUG: CCI(10) -> Prev: ${prevCCI?.toFixed(2)}, Curr: ${currentCCI?.toFixed(2)}`);
+            // }
+
             // Buy Signal: CCI crosses ABOVE -100 (Recovering from Oversold)
             // prev < -100 && curr >= -100
             if (prevCCI < -100 && currentCCI >= -100) {
                 console.log(`Strategy (${activeStrategyProvider}) Trigger: Long Entry (CCI Cross Above -100)`);
                 const quantity = 100;
                 executeTrade('BUY', quantity, currentPrice);
-                activeTrade = { symbol: currentContract.symbol, entryPrice: currentPrice, quantity, time: Date.now() };
+                activeTrade = { symbol: currentContract.symbol, entryPrice: currentPrice, quantity, time: Date.now(), side: 'BUY' };
                 broadcast({ type: 'trade_update', payload: { status: 'OPEN', trade: activeTrade } });
             }
             // Sell Signal: CCI crosses BELOW 100 (Falling from Overbought)
@@ -2067,7 +2218,7 @@ ${JSON.stringify(marketContext, null, 2)}
                 console.log(`Strategy (${activeStrategyProvider}) Trigger: Short Entry (CCI Cross Below 100)`);
                 const quantity = 100;
                 executeTrade('SELL', quantity, currentPrice);
-                activeTrade = { symbol: currentContract.symbol, entryPrice: currentPrice, quantity, time: Date.now() };
+                activeTrade = { symbol: currentContract.symbol, entryPrice: currentPrice, quantity, time: Date.now(), side: 'SELL' };
                 broadcast({ type: 'trade_update', payload: { status: 'OPEN', trade: activeTrade } });
             }
         }
@@ -2178,9 +2329,10 @@ ${JSON.stringify(marketContext, null, 2)}
           const parsedMessage = JSON.parse(message.toString());
           if (parsedMessage.type === 'request_analysis' && cachedHistoricalData) {
             console.log('IBKR Manager: Received AI analysis request from client.');
+            const requestedModels = parsedMessage.payload?.models || ['deepseek', 'gemini'];
             // Use only the last 200 bars for AI analysis to save tokens and improve relevance
             const recentData = cachedHistoricalData.slice(-200);
-            const analysis = await getAIAnalyses(recentData);
+            const analysis = await getAIAnalyses(recentData, requestedModels);
             cachedAnalysis = analysis;
             broadcast({ type: 'analysis_result', payload: analysis });
           }

@@ -11,8 +11,10 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react(), ibkrPlugin({ env })],
     server: {
-      port: 5173,
-      strictPort: false, // If 5173 is busy, it will try 5174, but usually 5173 is free
+      host: true, // 允许通过 IP 访问 (如 http://192.168.1.x:5173)
+      port: 5173, // 固定端口
+      strictPort: true, // 如果端口被占用，直接报错而不是尝试下一个端口 (确保地址固定)
+      open: true, // 启动时自动打开浏览器
     }
   }
 });

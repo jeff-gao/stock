@@ -36,14 +36,22 @@ function App() {
     unrealizedPnL,
     tslaPrice,
     tslaRefPrice,
-    downloadProgress
+    downloadProgress,
+    indicatorValues
   } = useIbkWebSocket();
   const [isBacktestLoading, setBacktestLoading] = useState(false);
   const [symbol, setSymbol] = useState('TSLA');
   const [viewMode, setViewMode] = useState<'dashboard' | 'simple'>('simple');
 
+  const [aiModels, setAiModels] = useState({ deepseek: true, gemini: true });
+
   const handleAnalysisClick = () => {
-    requestAIAnalysis();
+    const selected = Object.keys(aiModels).filter(k => aiModels[k as keyof typeof aiModels]);
+    if (selected.length === 0) {
+      alert('请至少选择一个 AI 模型');
+      return;
+    }
+    requestAIAnalysis(selected);
   };
 
   const handleSymbolChange = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -236,6 +244,7 @@ function App() {
             totalCashValue={totalCashValue}            realizedPnL={realizedPnL}
             unrealizedPnL={unrealizedPnL}            tslaPrice={tslaPrice}
             tslaRefPrice={tslaRefPrice}
+            indicatorValues={indicatorValues}
         />
       ) : (
         <>
@@ -329,7 +338,30 @@ function App() {
             className="p-2 text-base bg-[#2a2a2a] text-[#e0e0e0] border border-[#444] rounded focus:outline-none focus:border-blue-500"
           />
         </div>
-        <div className="flex gap-3">
+        <div className="flex gap-3 items-center">
+          {/* AI Model Selection */}
+          <div className="flex items-center gap-3 bg-[#1e1e1e] px-3 py-2 rounded border border-[#333]">
+             <span className="text-xs text-gray-500 font-bold uppercase">AI Models:</span>
+             <label className="flex items-center gap-1.5 cursor-pointer hover:text-white transition-colors select-none">
+               <input 
+                 type="checkbox" 
+                 checked={aiModels.deepseek}
+                 onChange={e => setAiModels(prev => ({ ...prev, deepseek: e.target.checked }))}
+                 className="rounded bg-[#333] border-gray-600 text-blue-500 focus:ring-0 focus:ring-offset-0 w-3.5 h-3.5"
+               />
+               <span className="text-xs text-gray-300 font-bold">DeepSeek</span>
+             </label>
+             <label className="flex items-center gap-1.5 cursor-pointer hover:text-white transition-colors select-none">
+               <input 
+                 type="checkbox" 
+                 checked={aiModels.gemini}
+                 onChange={e => setAiModels(prev => ({ ...prev, gemini: e.target.checked }))}
+                 className="rounded bg-[#333] border-gray-600 text-purple-500 focus:ring-0 focus:ring-offset-0 w-3.5 h-3.5"
+               />
+               <span className="text-xs text-gray-300 font-bold">Gemini</span>
+             </label>
+          </div>
+
           <button 
             onClick={handleAnalysisClick} 
             disabled={status !== 'Connected' || historicalData.length === 0 || isAnalysisLoading}
